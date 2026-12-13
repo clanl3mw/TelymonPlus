@@ -1,0 +1,153 @@
+import React, { useState } from 'react';
+import { ScrollView, StyleSheet, Text, View } from 'react-native';
+import { useApp } from '../storage/AppStore';
+import { Button } from '../components/Button';
+import { Focusable } from '../components/Focusable';
+import { AddPlaylistForm } from '../components/AddPlaylistForm';
+import { Brand } from '../components/Brand';
+import { colors, font, radius, spacing } from '../theme';
+
+function timeAgo(ts?: number) {
+  if (!ts) return 'nunca';
+  const m = Math.round((Date.now() - ts) / 60000);
+  if (m < 1) return 'ahora mismo';
+  if (m < 60) return `hace ${m} min`;
+  const h = Math.round(m / 60);
+  if (h < 24) return `hace ${h} h`;
+  return `hace ${Math.round(h / 24)} d`;
+}
+
+export function PlaylistsScreen({ onBack }: { onBack(): void }) {
+  const {
+    playlists,
+    active,
+    selectPlaylist,
+    removePlaylist,
+    reload,
+    loadState,
+  } = useApp();
+  const [confirmDelete, setConfirmDelete] = useState<string | null>(null);
+
+  return (
+    <ScrollView
+      contentContainerStyle={styles.wrap}
+      keyboardShouldPersistTaps="handled"
+    >
+      <View style={styles.header}>
+        <Brand size={36} />
+        <Button
+          title="← Volver a los canales"
+          variant="ghost"
+          onPress={onBack}
+          hasTVPreferredFocus
+        />
+      </View>
+
+      <Text style={styles.h1}>Mis listas</Text>
+      <View style={styles.list}>
+        {playlists.map(p => {
+          const isActive = p.id === active?.id;
+          return (
+            <View key={p.id} style={[styles.row, isActive && styles.rowActive]}>
+              <Focusable
+                style={styles.rowMain}
+                onPress={async () => {
+                  await selectPlaylist(p.id);
+                  onBack();
+                }}
+              >
+                <Text style={styles.name}>
+                  {isActive ? '● ' : ''}
+                  {p.name}
+                </Text>
+                <Text style={styles.meta} numberOfLines={1}>
+                  {p.channelCount != null ? `${p.channelCount} canales · ` : ''}
+                  actualizada {timeAgo(p.lastLoadedAt)}
+                </Text>
+                <Text style={styles.url} numberOfLines={1}>
+                  {p.url}
+                </Text>
+              </Focusable>
+              {isActive && (
+                <Button
+                  title="Actualizar"
+                  variant="ghost"
+                  loading={loadState === 'loading'}
+                  onPress={reload}
+                />
+              )}
+              {confirmDelete === p.id ? (
+                <>
+                  <Button
+                    title="Sí, borrar"
+                    variant="danger"
+                    onPress={() => removePlaylist(p.id)}
+                  />
+                  <Button
+                    title="Cancelar"
+                    variant="ghost"
+                    onPress={() => setConfirmDelete(null)}
+                  />
+                </>
+              ) : (
+                <Button
+                  title="Borrar"
+                  variant="ghost"
+                  onPress={() => setConfirmDelete(p.id)}
+                />
+              )}
+            </View>
+          );
+        })}
+      </View>
+
+      <Text style={styles.h2}>Añadir otra lista</Text>
+      <View style={styles.formBox}>
+        <AddPlaylistForm onAdded={onBack} />
+      </View>
+    </ScrollView>
+  );
+}
+
+const styles = StyleSheet.create({
+  wrap: {
+    padding: spacing.xl,
+    gap: spacing.lg,
+    maxWidth: 900,
+    width: '100%',
+    alignSelf: 'center',
+  },
+  header: {
+    flexDirection: 'row',
+    justifyContent: 'space-between',
+    alignItems: 'center',
+  },
+  h1: { color: colors.text, fontSize: font.heading, fontWeight: '800' },
+  h2: {
+    color: colors.text,
+    fontSize: font.title,
+    fontWeight: '700',
+    marginTop: spacing.md,
+  },
+  list: { gap: spacing.sm },
+  row: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: spacing.sm,
+    padding: spacing.sm,
+    backgroundColor: colors.surface,
+    borderRadius: radius.lg,
+    borderWidth: 1,
+    borderColor: colors.border,
+  },
+  rowActive: { borderColor: colors.primary },
+  rowMain: { flex: 1, padding: spacing.sm, gap: 2 },
+  name: { color: colors.text, fontSize: font.title, fontWeight: '700' },
+  meta: { color: colors.accent, fontSize: font.caption },
+  url: { color: colors.textDim, fontSize: font.caption },
+  formBox: {
+    padding: spacing.lg,
+    backgroundColor: colors.surface,
+    borderRadius: radius.lg,
+  },
+});

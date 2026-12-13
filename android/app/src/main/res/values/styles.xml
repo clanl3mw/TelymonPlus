@@ -1,0 +1,12 @@
+<resources>
+
+    <!-- Base application theme: always dark, brand background (no white flash on launch). -->
+    <style name="AppTheme" parent="Theme.AppCompat.NoActionBar">
+        <item name="android:editTextBackground">@drawable/rn_edit_text_material</item>
+        <item name="android:windowBackground">@color/telymon_bg</item>
+        <item name="android:statusBarColor">@color/telymon_bg</item>
+        <item name="android:navigationBarColor">@color/telymon_bg</item>
+        <item name="colorAccent">@color/telymon_blue</item>
+    </style>
+
+</resources>
