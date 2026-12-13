@@ -1,0 +1,8 @@
+.DS_Store
+/.build
+/Packages
+/xtool
+.swiftpm/
+.bsp/
+*.ipa
+/Vendor/
