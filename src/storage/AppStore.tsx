@@ -10,6 +10,9 @@ import React, {
 import { parseM3U, hash } from '../m3u/parser';
 import { downloadPlaylist } from '../m3u/loader';
 import type { Channel, Playlist } from '../m3u/types';
+import type { EpgStatus } from '../epg/types';
+import { clearGuide, epgAvailable, loadGuide } from '../epg/native';
+import { invalidateGuide } from '../epg/store';
 import { storage } from './storage';
 
 /** Cached lists older than this are refreshed in the background on open. */
@@ -38,6 +41,15 @@ interface AppState {
   reload(): Promise<void>;
   toggleFavorite(id: string): void;
   markWatched(id: string): void;
+  /** TV guide of the active playlist */
+  epg: EpgStatus;
+  /** Guide link in use: the user's one, else the one announced by the list */
+  epgUrl: string | null;
+  /** Guide link announced in the list header (url-tvg), if any */
+  listEpgUrl: string | null;
+  /** Saves a guide link for a playlist (empty = use the list's own) */
+  setEpgUrl(playlistId: string, url: string): void;
+  reloadEpg(): void;
 }
 
 const Ctx = createContext<AppState | null>(null);
@@ -53,6 +65,10 @@ export function AppStoreProvider({ children }: { children: React.ReactNode }) {
   const [favorites, setFavorites] = useState<Set<string>>(new Set());
   const [recents, setRecents] = useState<string[]>([]);
   const loadToken = useRef(0);
+  const [listEpgUrl, setListEpgUrl] = useState<string | null>(null);
+  const [epg, setEpg] = useState<EpgStatus>({ status: 'none' });
+  const [epgReload, setEpgReload] = useState(0);
+  const epgForce = useRef(false);
 
   const persistPlaylists = useCallback((next: Playlist[]) => {
     setPlaylists(next);
@@ -63,6 +79,7 @@ export function AppStoreProvider({ children }: { children: React.ReactNode }) {
     const parsed = parseM3U(text, p.id);
     setChannels(parsed.channels);
     setGroups(parsed.groups);
+    setListEpgUrl(parsed.epgUrl || null);
     return parsed.channels.length;
   }, []);
 
@@ -136,6 +153,74 @@ export function AppStoreProvider({ children }: { children: React.ReactNode }) {
     [playlists, activeId],
   );
 
+  // TV guide: follows the active playlist and its guide link
+  const epgUrl = active?.epgUrl || listEpgUrl || null;
+  const channelsRef = useRef(channels);
+  channelsRef.current = channels;
+  const hasChannels = channels.length > 0;
+  useEffect(() => {
+    invalidateGuide();
+    if (!active || !epgUrl || !hasChannels || !epgAvailable()) {
+      setEpg({ status: 'none' });
+      return;
+    }
+    let alive = true;
+    const force = epgForce.current;
+    epgForce.current = false;
+    const ready = (
+      r: { fetchedAt: number; channels: number; programmes: number },
+      refreshing = false,
+    ) =>
+      setEpg({
+        status: 'ready',
+        fetchedAt: r.fetchedAt,
+        channels: r.channels,
+        programmes: r.programmes,
+        refreshing,
+      });
+    setEpg({ status: 'loading' });
+    (async () => {
+      try {
+        const r = await loadGuide(
+          active.id,
+          epgUrl,
+          channelsRef.current,
+          force,
+          STALE_MS,
+        );
+        if (!alive) return;
+        ready(r, r.stale);
+        invalidateGuide();
+        if (!r.stale) return;
+        // Show the saved guide now and refresh it in the background
+        try {
+          const fresh = await loadGuide(
+            active.id,
+            epgUrl,
+            channelsRef.current,
+            true,
+            STALE_MS,
+          );
+          if (!alive) return;
+          ready(fresh);
+          invalidateGuide();
+        } catch {
+          if (alive) ready(r);
+        }
+      } catch (e: any) {
+        if (alive)
+          setEpg({
+            status: 'error',
+            message: e?.message || 'No se pudo cargar la guía',
+          });
+      }
+    })();
+    return () => {
+      alive = false;
+    };
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [active?.id, epgUrl, hasChannels, epgReload]);
+
   const value: AppState = {
     booted,
     playlists,
@@ -146,6 +231,28 @@ export function AppStoreProvider({ children }: { children: React.ReactNode }) {
     loadError,
     favorites,
     recents,
+    epg,
+    epgUrl,
+    listEpgUrl,
+
+    setEpgUrl(playlistId, url) {
+      const clean = url.trim();
+      clearGuide(playlistId);
+      persistPlaylists(
+        playlists.map(p =>
+          p.id === playlistId ? { ...p, epgUrl: clean || undefined } : p,
+        ),
+      );
+      if (playlistId === activeId) {
+        epgForce.current = true;
+        setEpgReload(n => n + 1);
+      }
+    },
+
+    reloadEpg() {
+      epgForce.current = true;
+      setEpgReload(n => n + 1);
+    },
 
     async addPlaylist(name, url) {
       const clean = url.trim();
@@ -173,6 +280,7 @@ export function AppStoreProvider({ children }: { children: React.ReactNode }) {
       const next = playlists.filter(p => p.id !== id);
       persistPlaylists(next);
       storage.clearCache(id);
+      clearGuide(id);
       // Drop favorites/recents that belonged to that list
       const prefix = `${id}:`;
       const fav = [...favorites].filter(f => !f.startsWith(prefix));

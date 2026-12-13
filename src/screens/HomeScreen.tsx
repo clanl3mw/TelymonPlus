@@ -1,4 +1,4 @@
-import React, { useCallback, useMemo } from 'react';
+import React, { useCallback, useMemo, useRef } from 'react';
 import {
   ActivityIndicator,
   FlatList,
@@ -23,6 +23,7 @@ export const SEARCH = '__search';
 export const FAVS = '__favs';
 export const RECENT = '__recent';
 export const ALL = '__all';
+export const GUIDE = '__guide';
 
 /** Lives in the App root so it survives opening the player. */
 export interface HomeState {
@@ -37,6 +38,8 @@ type Props = {
   onChange(next: Partial<HomeState>): void;
   onPlay(list: Channel[], index: number): void;
   onManagePlaylists(): void;
+  /** Opens the TV guide with the channels of the current section */
+  onOpenGuide(list: Channel[]): void;
 };
 
 type NavProps = {
@@ -100,14 +103,24 @@ export function HomeScreen({
   onChange,
   onPlay,
   onManagePlaylists,
+  onOpenGuide,
 }: Props) {
   const app = useApp();
+  const guide = app.epg.status === 'ready';
   const { width } = useWindowDimensions();
   const wide = width >= 700;
   const { section, query, focusId } = state;
+  const listRef = useRef<Channel[]>([]);
   const setSection = useCallback(
-    (s2: string) => onChange({ section: s2, focusId: undefined }),
-    [onChange],
+    (s2: string) => {
+      if (s2 === GUIDE) {
+        // The guide shows the channels on screen (all of them from search/empty sections)
+        onOpenGuide(listRef.current.length ? listRef.current : app.channels);
+        return;
+      }
+      onChange({ section: s2, focusId: undefined });
+    },
+    [onChange, onOpenGuide, app.channels],
   );
   const setQuery = useCallback(
     (q: string) => onChange({ query: q }),
@@ -164,6 +177,7 @@ export function HomeScreen({
     byGroup,
     searchIndex,
   ]);
+  listRef.current = section === SEARCH ? [] : list;
 
   // Global channel number = position in the full list (stable, like a TV dial)
   const numberOf = useMemo(
@@ -176,7 +190,7 @@ export function HomeScreen({
   const target = isTV ? s(130) : wide ? 170 : 150;
   const cols = Math.max(2, Math.floor(gridW / target));
   const cardW = Math.floor(gridW / cols) - spacing.xs * 2;
-  const { rowHeight } = cardMetrics(cardW);
+  const { rowHeight } = cardMetrics(cardW, guide);
   const focusIndex = focusId ? list.findIndex(c => c.id === focusId) : -1;
   const getItemLayout = useCallback(
     (_: unknown, row: number) => ({
@@ -193,8 +207,11 @@ export function HomeScreen({
       { key: FAVS, label: `★  Favoritos`, count: app.favorites.size },
       { key: RECENT, label: '⟲  Vistos recientemente' },
       { key: ALL, label: '☰  Todos los canales', count: app.channels.length },
+      ...(app.epg.status === 'none'
+        ? []
+        : [{ key: GUIDE, label: '▦  Guía TV' }]),
     ],
-    [app.favorites.size, app.channels.length],
+    [app.favorites.size, app.channels.length, app.epg.status],
   );
 
   const title =
@@ -208,12 +225,13 @@ export function HomeScreen({
         number={numberOf.get(item.id) || index + 1}
         width={cardW}
         favorite={app.favorites.has(item.id)}
+        guide={guide}
         onPress={() => onPlay(list, index)}
         onLongPress={() => app.toggleFavorite(item.id)}
         preferredFocus={index === focusIndex}
       />
     ),
-    [numberOf, cardW, app, list, onPlay, focusIndex],
+    [numberOf, cardW, app, list, onPlay, focusIndex, guide],
   );
 
   const empty = (() => {

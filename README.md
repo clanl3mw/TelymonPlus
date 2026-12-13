@@ -18,6 +18,8 @@ Hecho con React Native TV (`react-native-tvos`), con un único código para toda
   - Si un enlace sin extensión falla, se reintenta automáticamente como HLS.
 - Lee las cabeceras que exigen algunos proveedores: `#EXTVLCOPT:http-user-agent`, `http-referrer` y la sintaxis `url|User-Agent=…`.
 - Admite listas grandes (50.000 canales se procesan en menos de medio segundo).
+- **Guía de programación (EPG)** en Android TV: «ahora en emisión» en cada canal, «Ahora / Después» en el
+  reproductor y una **Guía TV** en parrilla para moverse con el mando. Detalles más abajo.
 
 ## Identidad visual
 
@@ -46,6 +48,24 @@ Mientras se ve la pantalla de bienvenida o «Mis listas», la tele levanta un pe
   (web del móvil), `src/pairing/` y `src/components/PhonePairingCard.tsx` / `QRCode.tsx`.
 - En iOS/tvOS la tarjeta del QR no aparece hasta que se implemente la parte nativa.
 
+## Guía de programación (EPG)
+
+- **De dónde sale:** del enlace `url-tvg` / `x-tvg-url` de la cabecera `#EXTM3U` de la lista. En «Mis listas»
+  se puede poner otro enlace XMLTV (`.xml` o `.xml.gz`), que tiene prioridad.
+- **Cómo se lee:** en Kotlin (`android/.../epg/`), en streaming y fuera del hilo de JS, para que guías de
+  decenas de MB no bloqueen la tele. Se queda solo con los canales de la lista y con 6 h hacia atrás y 48 h
+  hacia delante. El gzip se detecta por el contenido, no por la extensión.
+- **Emparejado de canales:** primero por `tvg-id` (sin distinguir mayúsculas); si no, por nombre, ignorando
+  tildes, prefijos de país (`ES:`, `ES |`) y calidades (`HD`, `FHD`, `4K`…), contra los `display-name` de la guía.
+- **Caché:** se guarda en la tele (`files/epg/<lista>.json`) y se renueva sola cada 12 h, mostrando mientras
+  tanto la copia guardada. «Actualizar guía» en «Mis listas» la fuerza.
+- **Dónde se ve:**
+  - Tarjetas de canal: programa actual y barra de progreso.
+  - Reproductor: «Ahora» (con lo que queda) y «Después»; botón «▦ Guía».
+  - «▦ Guía TV» en el menú lateral: parrilla de 2 h con los canales de la categoría abierta. Al llegar al borde
+    con ◀ ▶ la parrilla se mueve una hora; OK abre el canal; arriba se ven los detalles del programa.
+- En iOS/tvOS la guía no aparece hasta que se implemente su parte nativa.
+
 ## Estructura
 
 ```
@@ -57,6 +77,7 @@ src/storage/               Listas, favoritos, recientes y caché (AsyncStorage)
 src/screens/               Bienvenida, Inicio, Reproductor, Mis listas
 src/components/            Componentes con foco para el mando
 src/pairing/               Emparejamiento móvil → tele (QR)
+src/epg/                   Guía de programación: caché por canal, ahora/después, celdas de la parrilla
 __tests__/                 Tests del lector, del flujo completo y del emparejamiento
 android/app/src/test/      Tests JVM del servidor de emparejamiento
 ```
@@ -88,7 +109,7 @@ El APK queda en `android/app/build/outputs/apk/release/app-release.apk`.
 ```bash
 npm install
 npm test          # tests JS
-(cd android && ./gradlew :app:testReleaseUnitTest)   # tests del servidor QR
+(cd android && ./gradlew :app:testReleaseUnitTest)   # tests del servidor QR y del lector XMLTV
 npx tsc --noEmit  # tipos
 npm run android   # en un emulador o una tele conectada por adb
 ```

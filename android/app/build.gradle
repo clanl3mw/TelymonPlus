@@ -82,8 +82,8 @@ android {
         applicationId "com.telymonplus"
         minSdkVersion rootProject.ext.minSdkVersion
         targetSdkVersion rootProject.ext.targetSdkVersion
-        versionCode 2
-        versionName "1.1"
+        versionCode 3
+        versionName "1.2"
     }
     signingConfigs {
         debug {
@@ -114,6 +114,8 @@ dependencies {
     implementation("org.nanohttpd:nanohttpd:2.3.1")
     testImplementation("junit:junit:4.13.2")
     testImplementation("org.json:json:20240303")
+    // XmlPullParser implementation for the JVM tests of the XMLTV reader (Android has its own)
+    testImplementation("net.sf.kxml:kxml2:2.3.0")
 
     if (hermesEnabled.toBoolean()) {
         implementation("com.facebook.react:hermes-android")

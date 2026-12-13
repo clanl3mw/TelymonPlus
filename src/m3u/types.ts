@@ -28,4 +28,6 @@ export interface Playlist {
   /** Channel count from the last successful load */
   channelCount?: number;
   lastLoadedAt?: number;
+  /** TV guide (XMLTV) link chosen by the user; overrides the one in the list header */
+  epgUrl?: string;
 }

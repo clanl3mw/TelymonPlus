@@ -15,13 +15,21 @@ import { ALL, HomeScreen, type HomeState } from './src/screens/HomeScreen';
 import { PlayerScreen } from './src/screens/PlayerScreen';
 import { PlaylistsScreen } from './src/screens/PlaylistsScreen';
 import { WelcomeScreen } from './src/screens/WelcomeScreen';
+import { GuideScreen } from './src/screens/GuideScreen';
 import type { Channel } from './src/m3u/types';
 import { colors } from './src/theme';
 
 type Route =
   | { name: 'home' }
   | { name: 'playlists' }
-  | { name: 'player'; list: Channel[]; index: number };
+  | { name: 'player'; list: Channel[]; index: number }
+  | {
+      name: 'guide';
+      list: Channel[];
+      focusId?: string;
+      /** Where ATRÁS goes back to */
+      from: 'home' | 'player';
+    };
 
 function Root() {
   const app = useApp();
@@ -38,6 +46,17 @@ function Root() {
     setHome({ section: ALL, query: '' });
   }, [app.active?.id]);
 
+  const leaveGuide = useCallback(() => {
+    if (route.name !== 'guide') return;
+    if (route.from === 'player') {
+      const index = Math.max(
+        0,
+        route.list.findIndex(c => c.id === route.focusId),
+      );
+      setRoute({ name: 'player', list: route.list, index });
+    } else goHome();
+  }, [route, goHome]);
+
   // Back on the remote / Android back: return to the channel grid (the player handles its own)
   useEffect(() => {
     const sub = BackHandler.addEventListener('hardwareBackPress', () => {
@@ -45,10 +64,14 @@ function Root() {
         goHome();
         return true;
       }
+      if (route.name === 'guide') {
+        leaveGuide();
+        return true;
+      }
       return false; // on home: let Android close the app
     });
     return () => sub.remove();
-  }, [route.name, goHome]);
+  }, [route.name, goHome, leaveGuide]);
 
   if (!app.booted) {
     return (
@@ -70,6 +93,23 @@ function Root() {
             changeHome({ focusId: lastId });
             goHome();
           }}
+          onOpenGuide={(list, channelId) =>
+            setRoute({
+              name: 'guide',
+              list,
+              focusId: channelId,
+              from: 'player',
+            })
+          }
+        />
+      );
+    case 'guide':
+      return (
+        <GuideScreen
+          list={route.list}
+          focusId={route.focusId}
+          onPlay={(list, index) => setRoute({ name: 'player', list, index })}
+          onBack={leaveGuide}
         />
       );
     case 'playlists':
@@ -81,6 +121,14 @@ function Root() {
           onChange={changeHome}
           onPlay={(list, index) => setRoute({ name: 'player', list, index })}
           onManagePlaylists={() => setRoute({ name: 'playlists' })}
+          onOpenGuide={list =>
+            setRoute({
+              name: 'guide',
+              list,
+              focusId: home.focusId,
+              from: 'home',
+            })
+          }
         />
       );
   }

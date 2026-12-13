@@ -22,6 +22,9 @@ import { useApp } from '../storage/AppStore';
 import { ChannelLogo } from '../components/ChannelLogo';
 import { Focusable } from '../components/Focusable';
 import { Button } from '../components/Button';
+import { ProgressBar } from '../components/ProgressBar';
+import { useNow, useNowNext } from '../epg/store';
+import { formatRange, formatTime, minutesLeft, progress } from '../epg/guide';
 import { colors, font, isTV, radius, s, spacing } from '../theme';
 
 const HIDE_AFTER = 5000;
@@ -58,9 +61,47 @@ type Props = {
   startIndex: number;
   /** Receives the channel that was on screen, so the grid can focus it */
   onClose(lastChannelId: string): void;
+  /** Opens the TV guide on the channel being watched */
+  onOpenGuide?(list: Channel[], channelId: string): void;
 };
 
-export function PlayerScreen({ list, startIndex, onClose: close }: Props) {
+/** "Ahora" and "Después" lines of the info bar. */
+function NowNextInfo({ channel }: { channel: Channel }) {
+  const now = useNow();
+  const { now: on, next } = useNowNext(channel);
+  if (!on && !next) return null;
+  return (
+    <View style={styles.epg}>
+      {on && (
+        <View style={styles.epgRow}>
+          <Text style={styles.epgLabel}>AHORA</Text>
+          <Text style={styles.epgTime}>{formatRange(on)}</Text>
+          <Text style={styles.epgTitle} numberOfLines={1}>
+            {on.title}
+          </Text>
+          <Text style={styles.epgLeft}>quedan {minutesLeft(on, now)} min</Text>
+        </View>
+      )}
+      {on && <ProgressBar value={progress(on, now)} height={4} />}
+      {next && (
+        <View style={styles.epgRow}>
+          <Text style={[styles.epgLabel, styles.epgLabelNext]}>DESPUÉS</Text>
+          <Text style={styles.epgTime}>{formatTime(next.start)}</Text>
+          <Text style={[styles.epgTitle, styles.epgNext]} numberOfLines={1}>
+            {next.title}
+          </Text>
+        </View>
+      )}
+    </View>
+  );
+}
+
+export function PlayerScreen({
+  list,
+  startIndex,
+  onClose: close,
+  onOpenGuide,
+}: Props) {
   const app = useApp();
   const [index, setIndex] = useState(startIndex);
   const [overlay, setOverlay] = useState(true);
@@ -273,6 +314,7 @@ export function PlayerScreen({ list, startIndex, onClose: close }: Props) {
                 </View>
               </View>
             </View>
+            {app.epg.status === 'ready' && <NowNextInfo channel={channel} />}
             <View style={styles.controls}>
               <Button
                 title="◀ Anterior"
@@ -300,6 +342,13 @@ export function PlayerScreen({ list, startIndex, onClose: close }: Props) {
                 variant="ghost"
                 onPress={() => setPanel(true)}
               />
+              {onOpenGuide && app.epg.status !== 'none' && (
+                <Button
+                  title="▦ Guía"
+                  variant="ghost"
+                  onPress={() => onOpenGuide(list, channel.id)}
+                />
+              )}
               <Button
                 title={`⤢ ${FIT_LABEL[fit]}`}
                 variant="ghost"
@@ -425,6 +474,25 @@ const styles = StyleSheet.create({
     fontSize: font.caption,
     fontWeight: '600',
   },
+  epg: { gap: spacing.xs, maxWidth: s(760) },
+  epgRow: { flexDirection: 'row', alignItems: 'baseline', gap: spacing.sm },
+  epgLabel: {
+    color: colors.accent,
+    fontSize: font.caption,
+    fontWeight: '800',
+    letterSpacing: 1,
+    width: s(70),
+  },
+  epgLabelNext: { color: colors.textDim },
+  epgTime: { color: colors.textMuted, fontSize: font.body, fontWeight: '600' },
+  epgTitle: {
+    flex: 1,
+    color: colors.text,
+    fontSize: font.title,
+    fontWeight: '700',
+  },
+  epgNext: { color: colors.textMuted, fontSize: font.body },
+  epgLeft: { color: colors.textDim, fontSize: font.caption },
   controls: { flexDirection: 'row', flexWrap: 'wrap', gap: spacing.sm },
   hint: { color: colors.textDim, fontSize: font.caption },
   errorBox: {

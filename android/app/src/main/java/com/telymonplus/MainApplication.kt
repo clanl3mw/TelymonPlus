@@ -6,6 +6,7 @@ import com.facebook.react.ReactApplication
 import com.facebook.react.ReactHost
 import com.facebook.react.ReactNativeApplicationEntryPoint.loadReactNative
 import com.facebook.react.defaults.DefaultReactHost.getDefaultReactHost
+import com.telymonplus.epg.EpgPackage
 import com.telymonplus.pairing.PairingPackage
 
 class MainApplication : Application(), ReactApplication {
@@ -17,6 +18,8 @@ class MainApplication : Application(), ReactApplication {
         PackageList(this).packages.apply {
           // Phone -> TV playlist pairing (QR + local web server)
           add(PairingPackage())
+          // TV guide (XMLTV)
+          add(EpgPackage())
         },
     )
   }
