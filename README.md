@@ -6,6 +6,9 @@ Hecho con React Native TV (`react-native-tvos`), con un único código para toda
 ## Funciones
 
 - Añadir varias listas M3U por enlace (`http://` o `https://`) y cambiar de una a otra.
+- **Añadir la lista desde el móvil con un QR** (en Android TV): la tele muestra un código QR, el móvil
+  abre un formulario de Telymon+, pegas el enlace y la lista aparece en la tele. El móvil confirma
+  cuántos canales tiene o explica el error. Detalles más abajo.
 - Las listas se guardan en caché: la app abre al instante y se actualiza sola cada 12 h (o con «Actualizar»).
 - Categorías (`group-title` / `#EXTGRP`), **Favoritos**, **Vistos recientemente** y **Buscar** (sin distinguir acentos ni mayúsculas).
 - Navegación completa con el mando: foco azul visible y regreso al canal que estabas viendo.
@@ -30,6 +33,19 @@ Paleta tomada de `brand/logo.svg`. **Todos los colores de la app están en `src/
 
 Iconos del lanzador (normales, redondos y adaptativos) y banner de Android TV (320×180) en `android/app/src/main/res/`.
 
+## Añadir listas desde el móvil (QR)
+
+Mientras se ve la pantalla de bienvenida o «Mis listas», la tele levanta un pequeño servidor web
+**solo en la red local** (`NanoHTTPD`, puerto 8642 o el siguiente libre) y lo apaga al salir de esa pantalla.
+
+- El QR apunta a `http://<ip-de-la-tele>:8642/<clave>`. La clave son 6 caracteres aleatorios que cambian
+  cada vez, así que otros dispositivos de la WiFi no pueden enviar listas sin ver la pantalla.
+- La misma dirección aparece escrita debajo del QR, por si prefieres teclearla en el navegador.
+- Nada pasa por internet ni por servidores externos: el enlace va directo del móvil a la tele.
+- Código: `android/.../pairing/` (servidor y módulo nativo), `android/app/src/main/assets/pairing.html`
+  (web del móvil), `src/pairing/` y `src/components/PhonePairingCard.tsx` / `QRCode.tsx`.
+- En iOS/tvOS la tarjeta del QR no aparece hasta que se implemente la parte nativa.
+
 ## Estructura
 
 ```
@@ -40,7 +56,9 @@ src/m3u/loader.ts          Descarga con tiempo límite y errores claros
 src/storage/               Listas, favoritos, recientes y caché (AsyncStorage)
 src/screens/               Bienvenida, Inicio, Reproductor, Mis listas
 src/components/            Componentes con foco para el mando
-__tests__/                 Tests del lector y del flujo completo
+src/pairing/               Emparejamiento móvil → tele (QR)
+__tests__/                 Tests del lector, del flujo completo y del emparejamiento
+android/app/src/test/      Tests JVM del servidor de emparejamiento
 ```
 
 ## Cómo obtener el APK
@@ -69,7 +87,8 @@ El APK queda en `android/app/build/outputs/apk/release/app-release.apk`.
 
 ```bash
 npm install
-npm test          # tests
+npm test          # tests JS
+(cd android && ./gradlew :app:testReleaseUnitTest)   # tests del servidor QR
 npx tsc --noEmit  # tipos
 npm run android   # en un emulador o una tele conectada por adb
 ```

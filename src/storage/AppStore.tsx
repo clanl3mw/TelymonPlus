@@ -28,7 +28,11 @@ interface AppState {
   loadError: string | null;
   favorites: Set<string>;
   recents: string[];
-  addPlaylist(name: string, url: string): Promise<void>;
+  /** Downloads, validates and activates a playlist; resolves with its channel count */
+  addPlaylist(
+    name: string,
+    url: string,
+  ): Promise<{ name: string; count: number }>;
   removePlaylist(id: string): Promise<void>;
   selectPlaylist(id: string): Promise<void>;
   reload(): Promise<void>;
@@ -162,6 +166,7 @@ export function AppStoreProvider({ children }: { children: React.ReactNode }) {
       setActiveId(p.id);
       storage.setActive(p.id);
       storage.setCachedText(p.id, text);
+      return { name: p.name, count: p.channelCount };
     },
 
     async removePlaylist(id) {

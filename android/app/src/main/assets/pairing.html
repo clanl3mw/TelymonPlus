@@ -1,0 +1,110 @@
+<!doctype html>
+<html lang="es">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
+<meta name="theme-color" content="#0b0f19">
+<title>Telymon+ · Añadir lista</title>
+<style>
+  :root { --bg:#0b0f19; --surface:#121826; --border:#2b3444; --primary:#2563eb; --accent:#60a5fa; --text:#fff; --muted:#94a3b8; --danger:#ef4444; --ok:#22c55e; }
+  * { box-sizing: border-box; }
+  html, body { margin:0; min-height:100%; background:var(--bg); color:var(--text);
+    font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, Inter, sans-serif; }
+  body { display:flex; justify-content:center; padding: max(24px, env(safe-area-inset-top)) 18px 32px;
+    background: radial-gradient(120% 60% at 100% 0%, #14213d 0%, var(--bg) 60%); min-height:100vh; }
+  main { width:100%; max-width:440px; }
+  .brand { display:flex; align-items:center; gap:12px; margin-bottom:28px; }
+  .brand svg { width:44px; height:44px; }
+  .brand b { font-size:24px; letter-spacing:-.3px; } .brand b span { color:var(--primary); }
+  h1 { font-size:24px; margin:0 0 6px; } p.sub { color:var(--muted); margin:0 0 24px; line-height:1.45; }
+  .card { background:var(--surface); border:1px solid var(--border); border-radius:18px; padding:20px; }
+  label { display:block; font-size:12px; font-weight:700; letter-spacing:1px; text-transform:uppercase; color:var(--muted); margin:0 0 6px; }
+  input { width:100%; font-size:16px; color:var(--text); background:var(--bg); border:2px solid var(--border);
+    border-radius:12px; padding:13px 14px; outline:none; margin-bottom:16px; }
+  input:focus { border-color:var(--primary); }
+  button { width:100%; font-size:17px; font-weight:700; color:#fff; background:var(--primary); border:0;
+    border-radius:999px; padding:15px; cursor:pointer; }
+  button:disabled { opacity:.6; }
+  button.ghost { background:transparent; border:2px solid var(--border); margin-top:12px; }
+  .msg { margin-top:16px; padding:14px; border-radius:12px; line-height:1.4; display:none; }
+  .msg.err { display:block; background:rgba(239,68,68,.12); border:1px solid rgba(239,68,68,.4); color:#fecaca; }
+  .done { text-align:center; display:none; } .done .tick { width:64px; height:64px; border-radius:50%;
+    background:rgba(34,197,94,.15); color:var(--ok); font-size:36px; line-height:64px; margin:4px auto 14px; }
+  .done h2 { margin:0 0 6px; } .done p { color:var(--muted); margin:0; line-height:1.45; }
+  .spinner { display:inline-block; width:16px; height:16px; border:2px solid rgba(255,255,255,.4); border-top-color:#fff;
+    border-radius:50%; animation:spin .8s linear infinite; vertical-align:-3px; margin-right:8px; }
+  @keyframes spin { to { transform: rotate(360deg); } }
+  footer { color:#64748b; font-size:13px; text-align:center; margin-top:22px; line-height:1.4; }
+</style>
+</head>
+<body>
+<main>
+  <div class="brand">
+    <svg viewBox="0 0 64 64" aria-hidden="true">
+      <rect x=".5" y=".5" width="63" height="63" rx="14.5" fill="#0b0f19" stroke="#2b3444"/>
+      <path d="M40.5 12.5a13 13 0 0 1 11 11" fill="none" stroke="#60a5fa" stroke-width="3" stroke-linecap="round"/>
+      <path d="M40.5 5.5a20 20 0 0 1 18 18" fill="none" stroke="#60a5fa" stroke-width="3" stroke-linecap="round" opacity=".5"/>
+      <rect x="11" y="17" width="29" height="8" rx="4" fill="#fff"/><rect x="21.5" y="17" width="8" height="34" rx="4" fill="#fff"/>
+      <rect x="35" y="40" width="20" height="6.5" rx="3.25" fill="#2563eb"/><rect x="41.75" y="33.25" width="6.5" height="20" rx="3.25" fill="#2563eb"/>
+    </svg>
+    <b>Telymon<span>+</span></b>
+  </div>
+
+  <section id="expired" style="display:none">
+    <h1>Código caducado</h1>
+    <p class="sub">Este enlace ya no es válido. Abre «Añadir lista» en la tele y vuelve a escanear el código QR.</p>
+  </section>
+
+  <section id="form-view">
+    <h1>Enviar lista a la tele</h1>
+    <p class="sub">Pega el enlace de tu lista M3U. Aparecerá en Telymon+ en unos segundos.</p>
+    <form class="card" id="form" autocomplete="off">
+      <label for="name">Nombre</label>
+      <input id="name" name="name" placeholder="Ej.: Mi IPTV" maxlength="80">
+      <label for="url">Enlace de la lista M3U</label>
+      <input id="url" name="url" type="url" inputmode="url" placeholder="http://servidor.com/lista.m3u" required autocapitalize="off" spellcheck="false">
+      <button id="send" type="submit">Enviar a la tele</button>
+      <div class="msg" id="msg"></div>
+    </form>
+  </section>
+
+  <section class="card done" id="done">
+    <div class="tick">✓</div>
+    <h2>¡Lista añadida!</h2>
+    <p id="done-text"></p>
+    <button class="ghost" id="again" type="button">Enviar otra lista</button>
+  </section>
+
+  <footer>La lista viaja solo por tu red WiFi, directamente del móvil a la tele.</footer>
+</main>
+<script>
+  var STATE = "__STATE__";
+  var token = new URLSearchParams(location.search).get('t') || location.pathname.replace(/\//g, '');
+  var $ = function (id) { return document.getElementById(id); };
+  function show(id) { ['expired', 'form-view', 'done'].forEach(function (s) { $(s).style.display = s === id ? 'block' : 'none'; }); }
+  if (STATE !== 'ok') show('expired');
+
+  $('form').addEventListener('submit', function (e) {
+    e.preventDefault();
+    var url = $('url').value.trim();
+    $('msg').className = 'msg';
+    if (!/^https?:\/\/\S+$/i.test(url)) { fail('Escribe un enlace que empiece por http:// o https://'); return; }
+    var btn = $('send');
+    btn.disabled = true;
+    btn.innerHTML = '<span class="spinner"></span>Cargando la lista en la tele…';
+    var body = new URLSearchParams({ t: token, name: $('name').value.trim(), url: url });
+    fetch('/add', { method: 'POST', body: body })
+      .then(function (r) { return r.json(); })
+      .then(function (res) {
+        if (res.ok) { $('done-text').textContent = res.message; show('done'); }
+        else if (/caducado/.test(res.message)) show('expired');
+        else fail(res.message);
+      })
+      .catch(function () { fail('No se pudo contactar con la tele. Comprueba que el móvil está en la misma WiFi y que la pantalla del QR sigue abierta.'); })
+      .then(function () { btn.disabled = false; btn.textContent = 'Enviar a la tele'; });
+  });
+  function fail(text) { var m = $('msg'); m.textContent = text; m.className = 'msg err'; }
+  $('again').addEventListener('click', function () { $('form').reset(); show('form-view'); });
+</script>
+</body>
+</html>

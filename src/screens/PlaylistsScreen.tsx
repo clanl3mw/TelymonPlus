@@ -5,7 +5,9 @@ import { Button } from '../components/Button';
 import { Focusable } from '../components/Focusable';
 import { AddPlaylistForm } from '../components/AddPlaylistForm';
 import { Brand } from '../components/Brand';
-import { colors, font, radius, spacing } from '../theme';
+import { PhonePairingCard } from '../components/PhonePairingCard';
+import { pairingAvailable } from '../pairing/usePhonePairing';
+import { colors, font, isTV, radius, s, spacing } from '../theme';
 
 function timeAgo(ts?: number) {
   if (!ts) return 'nunca';
@@ -102,8 +104,15 @@ export function PlaylistsScreen({ onBack }: { onBack(): void }) {
       </View>
 
       <Text style={styles.h2}>Añadir otra lista</Text>
-      <View style={styles.formBox}>
-        <AddPlaylistForm onAdded={onBack} />
+      <View style={styles.addRow}>
+        {isTV && pairingAvailable && (
+          <View style={styles.qrCol}>
+            <PhonePairingCard onAdded={onBack} />
+          </View>
+        )}
+        <View style={[styles.formBox, styles.flex]}>
+          <AddPlaylistForm onAdded={onBack} />
+        </View>
       </View>
     </ScrollView>
   );
@@ -145,6 +154,9 @@ const styles = StyleSheet.create({
   name: { color: colors.text, fontSize: font.title, fontWeight: '700' },
   meta: { color: colors.accent, fontSize: font.caption },
   url: { color: colors.textDim, fontSize: font.caption },
+  addRow: { flexDirection: 'row', gap: spacing.lg, alignItems: 'stretch' },
+  qrCol: { width: s(330) },
+  flex: { flex: 1, justifyContent: 'center' },
   formBox: {
     padding: spacing.lg,
     backgroundColor: colors.surface,
