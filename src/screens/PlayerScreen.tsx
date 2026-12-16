@@ -16,8 +16,14 @@ import {
   useTVEventHandler,
   View,
 } from 'react-native';
-import Video, { type OnLoadData, type VideoRef } from 'react-native-video';
+import Video, {
+  type OnLoadData,
+  type OnVideoErrorData,
+  type VideoRef,
+} from 'react-native-video';
 import type { Channel } from '../m3u/types';
+import { VlcVideo, vlcAvailable } from '../components/VlcVideo';
+import { describeVideoError } from './playerErrors';
 import { useApp } from '../storage/AppStore';
 import { ChannelLogo } from '../components/ChannelLogo';
 import { Focusable } from '../components/Focusable';
@@ -28,6 +34,23 @@ import { formatRange, formatTime, minutesLeft, progress } from '../epg/guide';
 import { colors, font, isTV, radius, s, spacing } from '../theme';
 
 const HIDE_AFTER = 5000;
+/** Give the server time to close the previous connection (1-connection accounts) */
+const SWITCH_DELAY = 1200;
+/** VLC gets this long to show a picture before it counts as failed */
+const VLC_TIMEOUT = 25000;
+/**
+ * Some devices never report an error when they lack the decoder: the player
+ * just keeps loading. Without a picture after this long, VLC takes over.
+ */
+const EXO_TIMEOUT = 15000;
+
+/**
+ * Who plays the channel: the device player (ExoPlayer, hardware decoders),
+ * then VLC with hardware decoding, then VLC decoding everything in software.
+ */
+type Engine = 'exo' | 'vlc' | 'vlc-sw';
+/** Channels that only played with VLC in this session: start there next time */
+const engineFor = new Map<string, Engine>();
 const ROW_H = s(56);
 const FITS = ['contain', 'cover', 'stretch'] as const;
 const FIT_LABEL: Record<(typeof FITS)[number], string> = {
@@ -108,6 +131,12 @@ export function PlayerScreen({
   const [panel, setPanel] = useState(false);
   const [buffering, setBuffering] = useState(true);
   const [error, setError] = useState<string | null>(null);
+  const [errorDetail, setErrorDetail] = useState<string | null>(null);
+  const [engine, setEngine] = useState<Engine>('exo');
+  /** true while waiting before handing the channel to the next engine */
+  const [switching, setSwitching] = useState(false);
+  const exoError = useRef<string | null>(null);
+  const switchTimer = useRef<ReturnType<typeof setTimeout> | null>(null);
   const [paused, setPaused] = useState(false);
   const [fit, setFit] = useState<(typeof FITS)[number]>('contain');
   const [forceHls, setForceHls] = useState(false);
@@ -132,14 +161,36 @@ export function PlayerScreen({
   useEffect(
     () => () => {
       if (hideTimer.current) clearTimeout(hideTimer.current);
+      if (switchTimer.current) clearTimeout(switchTimer.current);
     },
     [],
   );
+
+  /** Start the channel again with the engine that last worked for it. */
+  const resetEngine = useCallback((id: string | undefined) => {
+    if (switchTimer.current) clearTimeout(switchTimer.current);
+    setSwitching(false);
+    exoError.current = null;
+    setErrorDetail(null);
+    setEngine((id && engineFor.get(id)) || 'exo');
+  }, []);
+
+  /** Hand the channel to the next engine, after the old connection is gone. */
+  const switchTo = useCallback((next: Engine) => {
+    setSwitching(true);
+    setBuffering(true);
+    if (switchTimer.current) clearTimeout(switchTimer.current);
+    switchTimer.current = setTimeout(() => {
+      setEngine(next);
+      setSwitching(false);
+    }, SWITCH_DELAY);
+  }, []);
 
   // New channel: reset playback state, remember it as watched
   useEffect(() => {
     setBuffering(true);
     setError(null);
+    resetEngine(channel?.id);
     setForceHls(false);
     setPaused(false);
     setQuality(null);
@@ -187,22 +238,81 @@ export function PlayerScreen({
     };
   }, [channel, forceHls]);
 
-  const onError = useCallback(() => {
-    // Many IPTV providers serve HLS from urls without extension: retry once as HLS
-    if (!forceHls && !streamType(channel.url)) {
-      setForceHls(true);
-      return;
-    }
+  const fail = useCallback((reason: string, detail: string) => {
     setBuffering(false);
     setError(
-      'No se pudo reproducir este canal. Puede que esté caído o no esté disponible ahora.',
+      `No se pudo reproducir este canal. ${reason}. Puede que esté caído o no esté disponible ahora.`,
     );
+    setErrorDetail(detail);
     setOverlay(true);
-  }, [forceHls, channel]);
+  }, []);
 
-  const onLoad = useCallback((d: OnLoadData) => {
-    setBuffering(false);
-    const { width, height } = d.naturalSize || ({} as any);
+  const onError = useCallback(
+    (e: OnVideoErrorData) => {
+      // Many IPTV providers serve HLS from urls without extension: retry once as HLS
+      if (!forceHls && !streamType(channel.url)) {
+        setForceHls(true);
+        return;
+      }
+      const { reason, detail } = describeVideoError(e?.error);
+      exoError.current = detail;
+      // The device player gave up: VLC decodes in software what it refuses
+      if (vlcAvailable) switchTo('vlc');
+      else fail(reason, detail);
+    },
+    [forceHls, channel, switchTo, fail],
+  );
+
+  const onVlcError = useCallback(
+    (message: string) => {
+      if (engine === 'vlc') {
+        // Maybe the hardware decoder again: one more try fully in software
+        switchTo('vlc-sw');
+        return;
+      }
+      engineFor.delete(channel.id);
+      const detail = [
+        exoError.current && `Reproductor: ${exoError.current}`,
+        message,
+      ]
+        .filter(Boolean)
+        .join('\n');
+      fail('Tampoco funcionó con VLC', detail);
+    },
+    [engine, channel, switchTo, fail],
+  );
+
+  // Device player: no picture in time (missing decoder, stuck stream) -> VLC
+  const [exoShown, setExoShown] = useState(false);
+  const exoAudioOnly = useRef(false);
+  useEffect(() => {
+    setExoShown(false);
+    exoAudioOnly.current = false;
+  }, [engine, attempt, index, forceHls]);
+  useEffect(() => {
+    if (engine !== 'exo' || switching || error || exoShown || !vlcAvailable)
+      return;
+    const t = setTimeout(() => {
+      if (exoAudioOnly.current) return; // radio: there is nothing to show
+      exoError.current = 'sin imagen tras 15 s';
+      switchTo('vlc');
+    }, EXO_TIMEOUT);
+    return () => clearTimeout(t);
+  }, [engine, switching, attempt, index, forceHls, error, exoShown, switchTo]);
+
+  // VLC sometimes keeps waiting forever on a dead stream
+  const [vlcLoaded, setVlcLoaded] = useState(false);
+  useEffect(() => setVlcLoaded(false), [engine, attempt, index]);
+  useEffect(() => {
+    if (engine === 'exo' || switching || error || vlcLoaded) return;
+    const t = setTimeout(
+      () => onVlcError('VLC: no llegó imagen en 25 s'),
+      VLC_TIMEOUT,
+    );
+    return () => clearTimeout(t);
+  }, [engine, switching, attempt, index, error, vlcLoaded, onVlcError]);
+
+  const setQualityFrom = useCallback((width?: number, height?: number) => {
     if (height)
       setQuality(
         height >= 2000
@@ -216,6 +326,29 @@ export function PlayerScreen({
     else if (width) setQuality(null);
   }, []);
 
+  const onLoad = useCallback(
+    (d: OnLoadData) => {
+      setBuffering(false);
+      // Audio-only streams (radios) never show a picture
+      if (!d.videoTracks?.length && !d.naturalSize?.height)
+        exoAudioOnly.current = true;
+      const { width, height } = d.naturalSize || ({} as any);
+      setQualityFrom(width, height);
+    },
+    [setQualityFrom],
+  );
+
+  const onVlcLoad = useCallback(
+    ({ width, height }: { width: number; height: number }) => {
+      setVlcLoaded(true);
+      setBuffering(false);
+      setQualityFrom(width, height);
+      // Remember it: next time this channel starts directly with VLC
+      engineFor.set(channel.id, engine);
+    },
+    [channel, engine, setQualityFrom],
+  );
+
   if (!channel) return null;
   const fav = app.favorites.has(channel.id);
   const position = `${index + 1} / ${list.length}`;
@@ -223,25 +356,42 @@ export function PlayerScreen({
   return (
     <View style={styles.root}>
       <StatusBar hidden />
-      <Video
-        key={`${channel.id}-${attempt}-${forceHls}`}
-        ref={videoRef}
-        source={source}
-        style={StyleSheet.absoluteFill}
-        resizeMode={fit}
-        paused={paused}
-        onLoad={onLoad}
-        onBuffer={({ isBuffering }) => setBuffering(isBuffering)}
-        onError={onError}
-        preventsDisplaySleepDuringVideoPlayback
-        bufferConfig={{
-          minBufferMs: 8000,
-          maxBufferMs: 30000,
-          bufferForPlaybackMs: 1500,
-          bufferForPlaybackAfterRebufferMs: 3000,
-        }}
-        focusable={false}
-      />
+      {engine === 'exo' && !switching && (
+        <Video
+          key={`${channel.id}-${attempt}-${forceHls}`}
+          ref={videoRef}
+          source={source}
+          style={StyleSheet.absoluteFill}
+          resizeMode={fit}
+          paused={paused}
+          onLoad={onLoad}
+          onBuffer={({ isBuffering }) => setBuffering(isBuffering)}
+          onError={onError}
+          onReadyForDisplay={() => setExoShown(true)}
+          preventsDisplaySleepDuringVideoPlayback
+          bufferConfig={{
+            minBufferMs: 8000,
+            maxBufferMs: 30000,
+            bufferForPlaybackMs: 1500,
+            bufferForPlaybackAfterRebufferMs: 3000,
+          }}
+          focusable={false}
+        />
+      )}
+      {engine !== 'exo' && !switching && !error && (
+        <VlcVideo
+          key={`${channel.id}-${attempt}-${engine}`}
+          url={channel.url}
+          headers={channel.headers}
+          hardware={engine === 'vlc'}
+          paused={paused}
+          fit={fit}
+          style={StyleSheet.absoluteFill}
+          onLoad={onVlcLoad}
+          onBuffer={setBuffering}
+          onError={onVlcError}
+        />
+      )}
 
       {/* Touch screens: tapping the video toggles the controls */}
       {!isTV && (
@@ -262,6 +412,9 @@ export function PlayerScreen({
           <View style={styles.errorBox}>
             <Text style={styles.errorTitle}>{channel.name}</Text>
             <Text style={styles.errorText}>{error}</Text>
+            {errorDetail && (
+              <Text style={styles.errorDetail}>{errorDetail}</Text>
+            )}
             <View style={styles.row}>
               <Button
                 title="Reintentar"
@@ -270,6 +423,7 @@ export function PlayerScreen({
                   setError(null);
                   setBuffering(true);
                   setForceHls(false);
+                  resetEngine(channel.id);
                   setAttempt(a => a + 1);
                 }}
               />
@@ -310,6 +464,7 @@ export function PlayerScreen({
                 <View style={styles.badges}>
                   <Text style={[styles.badge, styles.live]}>● EN DIRECTO</Text>
                   {quality && <Text style={styles.badge}>{quality}</Text>}
+                  {engine !== 'exo' && <Text style={styles.badge}>VLC</Text>}
                   <Text style={styles.position}>{position}</Text>
                 </View>
               </View>
@@ -356,6 +511,22 @@ export function PlayerScreen({
                   setFit(f => FITS[(FITS.indexOf(f) + 1) % FITS.length])
                 }
               />
+              {vlcAvailable && (
+                <Button
+                  title={
+                    engine === 'exo' ? '⇄ Usar VLC' : '⇄ Reproductor normal'
+                  }
+                  variant="ghost"
+                  onPress={() => {
+                    // Manual choice, remembered for this channel in this session
+                    const next: Engine = engine === 'exo' ? 'vlc' : 'exo';
+                    if (next === 'exo') engineFor.delete(channel.id);
+                    else engineFor.set(channel.id, next);
+                    exoError.current = null;
+                    switchTo(next);
+                  }}
+                />
+              )}
             </View>
             {isTV && (
               <Text style={styles.hint}>▲▼ cambiar de canal · ATRÁS salir</Text>
@@ -506,6 +677,11 @@ const styles = StyleSheet.create({
     borderColor: colors.border,
   },
   errorTitle: { color: colors.text, fontSize: font.heading, fontWeight: '800' },
+  errorDetail: {
+    color: colors.textDim,
+    fontSize: font.caption,
+    fontFamily: 'monospace',
+  },
   errorText: {
     color: colors.textMuted,
     fontSize: font.body,

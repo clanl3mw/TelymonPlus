@@ -17,3 +17,37 @@ jest.mock(
   'react-native-safe-area-context',
   () => require('react-native-safe-area-context/jest/mock').default,
 );
+
+/* global globalThis */
+// The playlist loader uses XMLHttpRequest; tests mock fetch, so route XHR
+// through whatever fetch the test installed.
+class FetchBackedXHR {
+  open(method, url) {
+    this.method = method;
+    this.url = url;
+    this.headers = {};
+  }
+  setRequestHeader(k, v) {
+    this.headers[k] = v;
+  }
+  send() {
+    Promise.resolve()
+      .then(() =>
+        globalThis.fetch(this.url, {
+          method: this.method,
+          headers: this.headers,
+        }),
+      )
+      .then(async res => {
+        this.status = res.status ?? (res.ok === false ? 500 : 200);
+        if (res.ok === false && res.status === undefined) this.status = 500;
+        this.responseText = await res.text();
+        this.onload && this.onload();
+      })
+      .catch(e => {
+        this.responseText = String(e && e.message);
+        this.onerror && this.onerror();
+      });
+  }
+}
+globalThis.XMLHttpRequest = FetchBackedXHR;

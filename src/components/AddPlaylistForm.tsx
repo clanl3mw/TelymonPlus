@@ -3,7 +3,9 @@ import { StyleSheet, Text, TextInput, View } from 'react-native';
 import { TextField } from './TextField';
 import { Button } from './Button';
 import { useApp } from '../storage/AppStore';
-import { colors, font, spacing } from '../theme';
+import { colors, font, isTV, spacing } from '../theme';
+import { clipboardAvailable, readClipboard } from '../device';
+import { cleanUrl } from '../m3u/loader';
 
 export function AddPlaylistForm({
   onAdded,
@@ -20,7 +22,7 @@ export function AddPlaylistForm({
   const urlRef = useRef<TextInput>(null);
 
   const submit = async () => {
-    if (!/^https?:\/\/\S+$/i.test(url.trim())) {
+    if (!/^https?:\/\/\S+$/i.test(cleanUrl(url))) {
       setError('Escribe un enlace que empiece por http:// o https://');
       return;
     }
@@ -59,6 +61,30 @@ export function AddPlaylistForm({
         returnKeyType="done"
         onSubmitEditing={submit}
       />
+      {!isTV && clipboardAvailable && (
+        <Button
+          title="📋 Pegar enlace"
+          variant="ghost"
+          style={styles.paste}
+          onPress={async () => {
+            // Read the clipboard ourselves: some phones (Xiaomi HyperOS)
+            // close the app when pasting through the system menu
+            const text = await readClipboard();
+            // Drop zero-width characters first: they would end up inside the link
+            const link = /https?:\/\/\S+/i.exec(
+              text.replace(
+                /[\u00ad\u034f\u061c\u180e\u200b-\u200f\u2060-\u206f\ufeff]/g,
+                '',
+              ),
+            )?.[0];
+            if (link) setUrl(cleanUrl(link));
+            if (link) {
+              setError(null);
+            } else
+              setError('No hay ningún enlace copiado (http:// o https://)');
+          }}
+        />
+      )}
       {error ? <Text style={styles.error}>{error}</Text> : null}
       <Button
         title={busy ? 'Cargando lista…' : 'Añadir lista'}
@@ -74,4 +100,5 @@ const styles = StyleSheet.create({
   form: { gap: spacing.md, width: '100%' },
   error: { color: colors.danger, fontSize: font.body },
   submit: { alignSelf: 'flex-start', marginTop: spacing.xs },
+  paste: { alignSelf: 'flex-start' },
 });

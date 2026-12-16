@@ -8,7 +8,7 @@ import React, {
   useState,
 } from 'react';
 import { parseM3U, hash } from '../m3u/parser';
-import { downloadPlaylist } from '../m3u/loader';
+import { cleanUrl, downloadPlaylist } from '../m3u/loader';
 import type { Channel, Playlist } from '../m3u/types';
 import type { EpgStatus } from '../epg/types';
 import { clearGuide, epgAvailable, loadGuide } from '../epg/native';
@@ -236,7 +236,7 @@ export function AppStoreProvider({ children }: { children: React.ReactNode }) {
     listEpgUrl,
 
     setEpgUrl(playlistId, url) {
-      const clean = url.trim();
+      const clean = cleanUrl(url);
       clearGuide(playlistId);
       persistPlaylists(
         playlists.map(p =>
@@ -255,7 +255,7 @@ export function AppStoreProvider({ children }: { children: React.ReactNode }) {
     },
 
     async addPlaylist(name, url) {
-      const clean = url.trim();
+      const clean = cleanUrl(url);
       const text = await downloadPlaylist(clean); // throws a readable error if it is not valid
       const p: Playlist = {
         id: hash(clean + Date.now()),

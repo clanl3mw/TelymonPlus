@@ -111,7 +111,7 @@ const fakeEpg = {
       tvgId === 'uno.es'
         ? [
             [
-              now - 20 * M,
+              now - 45 * M, // always before the 30-min slot the guide starts at
               now + 40 * M,
               'Telediario',
               'Noticias del día',

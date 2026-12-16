@@ -17,6 +17,7 @@ import { PlaylistsScreen } from './src/screens/PlaylistsScreen';
 import { WelcomeScreen } from './src/screens/WelcomeScreen';
 import { GuideScreen } from './src/screens/GuideScreen';
 import type { Channel } from './src/m3u/types';
+import { CrashReport } from './src/components/CrashReport';
 import { colors } from './src/theme';
 
 type Route =
@@ -142,6 +143,7 @@ export default function App() {
         <AppStoreProvider>
           <Root />
         </AppStoreProvider>
+        <CrashReport />
       </SafeAreaView>
     </SafeAreaProvider>
   );
