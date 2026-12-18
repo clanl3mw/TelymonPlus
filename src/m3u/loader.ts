@@ -30,23 +30,76 @@ export function describeNetworkError(raw: string): string {
   else if (/ENETUNREACH|EHOSTUNREACH|unreachable/i.test(r))
     why = 'Este aparato no tiene conexión a Internet';
   else if (/CLEARTEXT/i.test(r)) why = 'El aparato bloquea los enlaces http://';
+  else if (/follow-up|redirect/i.test(r))
+    why = 'Tu red redirige el enlace en bucle (prueba con https://)';
   else if (/SSL|certificate|handshake|trust anchor/i.test(r))
     why = 'Fallo con el certificado https; prueba el enlace http://';
   return `No se pudo conectar. ${why} (${r})`;
 }
 
+/** Network failure, with the native error text */
+class NetError extends Error {
+  raw: string;
+  constructor(raw: string) {
+    super(raw);
+    this.raw = raw;
+  }
+}
+
 /**
  * Downloads a playlist as text, with a timeout and a readable error.
- * Uses XMLHttpRequest instead of fetch: fetch hides the native error behind
- * "Network request failed", while XHR keeps it in responseText.
+ *
+ * Some networks intercept plain http requests for playlists and redirect them
+ * in a loop; https cannot be tampered with, so an http link is retried once
+ * over https when that happens.
  */
-export function downloadPlaylist(
+export async function downloadPlaylist(
   url: string,
   timeoutMs = 45_000,
 ): Promise<string> {
+  const clean = cleanUrl(url);
+  try {
+    const text = await request(clean, timeoutMs);
+    return /^https:/i.test(clean) ? sameServerOverHttps(text, clean) : text;
+  } catch (e) {
+    if (!(e instanceof NetError)) throw e;
+    if (/follow-up|redirect/i.test(e.raw) && /^http:\/\//i.test(clean)) {
+      try {
+        const https = clean.replace(/^http:/i, 'https:');
+        return sameServerOverHttps(await request(https, timeoutMs), https);
+      } catch (e2) {
+        if (e2 instanceof NetError)
+          throw new Error(describeNetworkError(`${e.raw} · https: ${e2.raw}`));
+        throw e2;
+      }
+    }
+    throw new Error(describeNetworkError(e.raw));
+  }
+}
+
+/**
+ * A playlist downloaded over https from a server that lists its own channels,
+ * logos and guide as http: use https for those too. The network that forced
+ * https for the list would block them the same way.
+ */
+export function sameServerOverHttps(text: string, listUrl: string): string {
+  const m = /^https:\/\/([^/?#]+)/i.exec(listUrl);
+  if (!m) return text;
+  const host = m[1].replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+  return text.replace(
+    new RegExp(`http://${host}(?=[/?#"\\s]|$)`, 'gim'),
+    `https://${m[1]}`,
+  );
+}
+
+/**
+ * Uses XMLHttpRequest instead of fetch: fetch hides the native error behind
+ * "Network request failed", while XHR keeps it in responseText.
+ */
+function request(url: string, timeoutMs: number): Promise<string> {
   return new Promise((resolve, reject) => {
     const xhr = new XMLHttpRequest();
-    xhr.open('GET', cleanUrl(url));
+    xhr.open('GET', url);
     xhr.timeout = timeoutMs;
     xhr.setRequestHeader('User-Agent', 'TelymonPlus/1.0');
     xhr.setRequestHeader('Accept', '*/*');
@@ -69,7 +122,7 @@ export function downloadPlaylist(
       try {
         raw = String(xhr.responseText || '');
       } catch {}
-      reject(new Error(describeNetworkError(raw)));
+      reject(new NetError(raw));
     };
     xhr.send();
   });
